@@ -1,0 +1,11 @@
+.env
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+flask_session/
+database/mock_db.json
+frontend/node_modules/
+frontend/dist/
+.DS_Store
+Thumbs.db

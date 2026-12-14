@@ -3,7 +3,7 @@ import { AuthUser } from "../types";
 
 export type Page =
   | "dashboard" | "sales" | "invoices"
-  | "products" | "stock-history" | "purchase-orders" | "stocktaking" | "discrepancy" | "lowstock"
+  | "products" | "suppliers" | "stock-history" | "purchase-orders" | "stocktaking" | "discrepancy" | "lowstock"
   | "reports" | "employees";
 
 interface SidebarProps {
@@ -33,6 +33,7 @@ const I = {
   receipt: <svg className="w-[15px] h-[15px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>,
   transfer: <svg className="w-[15px] h-[15px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M7 7h11m0 0l-3-3m3 3l-3 3M17 17H6m0 0l3 3m-3-3l3-3"/></svg>,
   box: <svg className="w-[15px] h-[15px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 10V11"/></svg>,
+  supplier: <svg className="w-[15px] h-[15px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M3 21h18M5 21V7l7-4 7 4v14M9 10h.01M9 14h.01M9 18h.01M15 10h.01M15 14h.01M15 18h.01"/></svg>,
   order: <svg className="w-[15px] h-[15px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/></svg>,
   check: <svg className="w-[15px] h-[15px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>,
   flag: <svg className="w-[15px] h-[15px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6H9.5l-1-1H5a2 2 0 00-2 2zm9-13.5V9"/></svg>,
@@ -55,9 +56,10 @@ function makeGroups(role: "manager" | "staff", lowStockCount?: number): NavGroup
       label: "Kho hàng",
       items: [
         { id: "products", label: "Sản phẩm", icon: I.box },
+        { id: "suppliers", label: "Nhà cung cấp", icon: I.supplier, managerOnly: true },
         { id: "stock-history", label: "Lịch sử nhập và xuất hàng", icon: I.transfer },
         { id: "purchase-orders", label: "Đặt hàng", icon: I.order, managerOnly: true },
-        { id: "stocktaking", label: "Phiếu kiểm kê", icon: I.check, managerOnly: true },
+        { id: "stocktaking", label: "Phiếu kiểm kê", icon: I.check },
         { id: "discrepancy", label: "Báo cáo lệch kho", icon: I.flag },
         {
           id: "lowstock",

@@ -1,35 +1,32 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "../api/client";
 import { Page } from "../components/Sidebar";
-import { AuthUser, DashboardData, Product, TopProduct, fmt, localIsoDate } from "../types";
+import { AuthUser, fmt, Product, SaleOrder } from "../types";
+import { formatDate, getTodayIso } from "../utils/format";
 
-export default function LowStockAlerts({
-  user,
-  onNavigate,
-}: {
-  user: AuthUser;
-  onNavigate?: (page: Page) => void;
-}) {
-  const [catFilter, setCatFilter] = useState("Tất cả");
+export default function LowStockAlerts({ user, onNavigate }: { user: AuthUser; onNavigate?: (p: Page) => void }) {
   const [products, setProducts] = useState<Product[]>([]);
-  const [topProducts, setTopProducts] = useState<TopProduct[]>([]);
+  const [saleOrders, setSaleOrders] = useState<SaleOrder[]>([]);
+  const [catFilter, setCatFilter] = useState("Tất cả");
 
   useEffect(() => {
-    void apiRequest<DashboardData>("/api/dashboard").then((res) => {
-      setProducts(res.products);
-      setTopProducts(res.topProducts);
+    void Promise.all([
+      apiRequest<Product[]>("/api/products"),
+      apiRequest<SaleOrder[]>("/api/orders"),
+    ]).then(([prods, orders]) => {
+      setProducts(prods);
+      setSaleOrders(orders);
     });
   }, []);
 
-  const todayStr = localIsoDate(0);
-  const expiryHorizonStr = localIsoDate(60);
+  const todayIso = getTodayIso();
+  const referenceDate = [...saleOrders.map((order) => order.date)].sort().at(-1) ?? todayIso;
+  const expiryLimit = new Date(new Date(`${referenceDate}T00:00:00`).getTime() + 60 * 86400000);
 
   const outOfStock = products.filter((p) => p.stock === 0);
   const critical = products.filter((p) => p.stock > 0 && p.stock <= p.minStock / 2);
   const low = products.filter((p) => p.stock > p.minStock / 2 && p.stock <= p.minStock);
-  const expiringSoon = products.filter(
-    (p) => Boolean(p.expiry && p.expiry <= expiryHorizonStr && p.stock > 0)
-  );
+  const expiringSoon = products.filter((p) => p.expiry && new Date(p.expiry) >= new Date(referenceDate) && new Date(p.expiry) <= expiryLimit && p.stock > 0);
 
   const alertProducts = products.filter((p) => p.stock <= p.minStock);
   const categories = ["Tất cả", ...Array.from(new Set(alertProducts.map((p) => p.category)))];
@@ -37,9 +34,9 @@ export default function LowStockAlerts({
   const isManager = user.role === "manager";
 
   const stockCoverage = (p: Product) => {
-    const tp = topProducts.find((t) => t.id === p.id);
-    if (!tp || tp.avgSold === 0) return null;
-    return Math.floor(p.stock / (tp.avgSold / 30));
+    const sold = saleOrders.reduce((sum, order) => sum + order.items.filter((item) => item.productId === p.id).reduce((itemSum, item) => itemSum + item.qty, 0), 0);
+    if (sold === 0) return null;
+    return Math.floor(p.stock / (sold / 30));
   };
 
   return (
@@ -49,11 +46,8 @@ export default function LowStockAlerts({
           <h1 className="text-xl font-bold text-slate-800">Cảnh báo tồn kho</h1>
           <p className="text-slate-400 text-sm mt-0.5">{alertProducts.length} sản phẩm cần chú ý</p>
         </div>
-        {isManager && (
-          <button
-            onClick={() => onNavigate?.("purchase-orders")}
-            className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors flex items-center gap-2"
-          >
+        {isManager && onNavigate && (
+          <button onClick={() => onNavigate("purchase-orders")} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors flex items-center gap-2">
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4"/></svg>
             Tạo đơn đặt hàng
           </button>
@@ -139,14 +133,14 @@ export default function LowStockAlerts({
           </div>
           <div className="divide-y divide-slate-50">
             {expiringSoon.map((p) => {
-              const daysLeft = Math.ceil((new Date(p.expiry!).getTime() - new Date(todayStr).getTime()) / (1000 * 60 * 60 * 24));
+              const daysLeft = Math.ceil((new Date(p.expiry!).getTime() - new Date(referenceDate).getTime()) / (1000 * 60 * 60 * 24));
               return (
                 <div key={p.id} className="flex items-center justify-between px-5 py-3 hover:bg-orange-50/30 transition-colors">
                   <div className="flex items-center gap-3">
                     <div className="w-9 h-9 rounded-lg bg-orange-100 flex items-center justify-center text-orange-500 font-bold text-sm">{p.name.charAt(0)}</div>
                     <div>
                       <p className="font-semibold text-slate-800 text-sm">{p.name}</p>
-                      <p className="text-xs text-slate-400 font-mono">{p.sku} · HSD: {p.expiry}</p>
+                      <p className="text-xs text-slate-400 font-mono">{p.sku} · HSD: {formatDate(p.expiry)}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-6">
@@ -155,7 +149,7 @@ export default function LowStockAlerts({
                       <p className="font-mono font-bold text-slate-600">{p.stock} {p.unit}</p>
                     </div>
                     <span className={`font-bold text-xs px-3 py-1.5 rounded-full ${daysLeft <= 10 ? "bg-red-100 text-red-600" : "bg-orange-100 text-orange-600"}`}>
-                      {daysLeft >= 0 ? `Còn ${daysLeft} ngày` : `Quá hạn ${-daysLeft} ngày`}
+                      Còn {daysLeft} ngày
                     </span>
                   </div>
                 </div>

@@ -9,6 +9,7 @@ import Dashboard from "./pages/Dashboard";
 import Sales from "./pages/Sales";
 import Invoices from "./pages/Invoices";
 import Products from "./pages/Products";
+import Suppliers from "./pages/Suppliers";
 import StockHistory from "./pages/StockHistory";
 import PurchaseOrders from "./pages/PurchaseOrders";
 import Stocktaking from "./pages/Stocktaking";
@@ -22,6 +23,7 @@ const PAGE_TITLES: Record<Page, string> = {
   sales: "Bán hàng (POS)",
   invoices: "Lịch sử hóa đơn",
   products: "Sản phẩm",
+  suppliers: "Nhà cung cấp",
   "stock-history": "Lịch sử nhập và xuất hàng",
   "purchase-orders": "Đặt hàng nhà cung cấp",
   stocktaking: "Kiểm kho",
@@ -86,7 +88,7 @@ function AppShell() {
   const isSales = page === "sales";
 
   const navigateTo = (p: Page) => {
-    const managerOnly: Page[] = ["purchase-orders", "stocktaking", "reports", "employees"];
+    const managerOnly: Page[] = ["suppliers", "purchase-orders", "reports", "employees"];
     if (managerOnly.includes(p) && user.role !== "manager") return;
     setPage(p);
   };
@@ -97,12 +99,13 @@ function AppShell() {
       case "sales": return <Sales user={user} />;
       case "invoices": return <Invoices user={user} />;
       case "products": return <Products user={user} />;
-      case "stock-history": return <StockHistory />;
+      case "suppliers": return user.role === "manager" ? <Suppliers /> : null;
+      case "stock-history": return <StockHistory user={user} />;
       case "purchase-orders": return user.role === "manager" ? <PurchaseOrders /> : null;
-      case "stocktaking": return user.role === "manager" ? <Stocktaking user={user} /> : null;
+      case "stocktaking": return <Stocktaking user={user} />;
       case "discrepancy": return <DiscrepancyReports user={user} />;
       case "lowstock": return <LowStockAlerts user={user} onNavigate={navigateTo} />;
-      case "reports": return <Reports user={user} />;
+      case "reports": return user.role === "manager" ? <Reports user={user} /> : null;
       case "employees": return user.role === "manager" ? <Employees /> : null;
     }
   };

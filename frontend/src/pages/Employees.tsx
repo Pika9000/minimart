@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "../api/client";
 import { Employee } from "../types";
+import { formatDate } from "../utils/format";
 
 function RoleBadge({ role }: { role: "manager" | "staff" }) {
   return role === "manager"
@@ -209,7 +210,7 @@ export default function Employees() {
                 <td className="px-4 py-3 font-mono text-xs text-slate-600">{e.username}</td>
                 <td className="px-4 py-3 text-slate-600">{e.phone}</td>
                 <td className="px-4 py-3"><RoleBadge role={e.role} /></td>
-                <td className="px-4 py-3 text-slate-500 text-xs">{e.joinDate}</td>
+                <td className="px-4 py-3 text-slate-500 text-xs">{formatDate(e.joinDate)}</td>
                 <td className="px-4 py-3"><StatusBadge status={e.status} /></td>
                 <td className="px-4 py-3">
                   <div className="flex items-center gap-1">

@@ -6,7 +6,7 @@
 - **Kiến trúc:** MVC (Model – View – Controller) kèm phân quyền **RBAC** (`manager` / `staff`) qua Flask session.
 - **Backend:** Python (Flask).
 - **Frontend:** React, TypeScript, Vite, Tailwind CSS, Recharts (`frontend/`).
-- **Cơ sở dữ liệu:** Mặc định tự động lưu bền vững tại `database/mock_db.json` (chạy ngay không cần cài MySQL); kèm script cấu trúc bảng MySQL chuẩn tại [`database/schema.sql`](database/schema.sql).
+- **Cơ sở dữ liệu:** Kết nối **MySQL 8.0** qua `MySQLStore` (`STORAGE_BACKEND=mysql`, cấu hình trong `.env`, lược đồ tại [`database/schema.sql`](database/schema.sql) và seed mẫu tại [`database/seed_admin.py`](database/seed_admin.py)); có sẵn fallback JSON (`STORAGE_BACKEND=json` -> `database/mock_db.json`).
 
 ## Yêu cầu môi trường
 - **Python** 3.10+
@@ -32,7 +32,13 @@
    ```
    *(Nếu chỉ chạy chế độ lưu file `database/mock_db.json` chưa nối MySQL, tối thiểu chỉ cần `pip install flask`.)*
 
-3. **Build giao diện Frontend:**
+3. **Nạp cấu trúc & dữ liệu mẫu vào MySQL:**
+   Cấu hình thông tin kết nối MySQL trong `.env` (`MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DB`), sau đó chạy:
+   ```bash
+   python database/seed_admin.py --reset
+   ```
+
+4. **Build giao diện Frontend:**
    ```bash
    cd frontend
    npm install
@@ -40,7 +46,7 @@
    cd ..
    ```
 
-4. **Khởi chạy ứng dụng:**
+5. **Khởi chạy ứng dụng:**
    ```bash
    python run.py
    ```

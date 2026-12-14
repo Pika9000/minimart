@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -67,13 +68,64 @@ def _build_seed_data() -> dict[str, Any]:
     ]
 
     suppliers = [
-        'Công ty CP Kinh Đô',
-        'Metro Wholesale',
-        'Vinamilk Distribution',
-        'Tân Hiệp Phát',
-        'Unilever VN',
-        'Vissan',
-        'Masan Consumer',
+        {
+            'id': 'NCC001',
+            'name': 'Công ty CP Kinh Đô',
+            'phone': '02838270838',
+            'email': 'kinhdo@kdc.vn',
+            'address': '138–142 Hai Bà Trưng, Quận 1, TP.HCM',
+            'status': 'active',
+        },
+        {
+            'id': 'NCC002',
+            'name': 'Metro Wholesale',
+            'phone': '02835190390',
+            'email': 'hotro@metro.vn',
+            'address': 'Khu B, KĐT An Phú, TP. Thủ Đức, TP.HCM',
+            'status': 'active',
+        },
+        {
+            'id': 'NCC003',
+            'name': 'Vinamilk Distribution',
+            'phone': '02854155555',
+            'email': 'phanphoi@vinamilk.com.vn',
+            'address': '10 Tân Trào, Quận 7, TP.HCM',
+            'status': 'active',
+        },
+        {
+            'id': 'NCC004',
+            'name': 'Tân Hiệp Phát',
+            'phone': '02743755616',
+            'email': 'sales@thp.com.vn',
+            'address': '219 Đại lộ Bình Dương, Thuận An, Bình Dương',
+            'status': 'active',
+        },
+        {
+            'id': 'NCC005',
+            'name': 'Unilever Việt Nam',
+            'phone': '02854135686',
+            'email': 'cskh@unilever.com',
+            'address': '156 Nguyễn Lương Bằng, Quận 7, TP.HCM',
+            'status': 'active',
+        },
+        {
+            'id': 'NCC006',
+            'name': 'Vissan',
+            'phone': '02838295365',
+            'email': 'kinhdoanh@vissan.com.vn',
+            'address': '420 Nơ Trang Long, Bình Thạnh, TP.HCM',
+            'status': 'inactive',
+            'note': 'Tạm ngừng nhập hàng đông lạnh.',
+        },
+        {
+            'id': 'NCC007',
+            'name': 'Masan Consumer',
+            'phone': '02862555660',
+            'email': 'info@msc.masangroup.com',
+            'address': '23 Lê Duẩn, Quận 1, TP.HCM',
+            'status': 'inactive',
+            'note': 'Đang thương lượng lại chính sách giá.',
+        },
     ]
 
     employees = [
@@ -178,7 +230,7 @@ def _build_seed_data() -> dict[str, Any]:
         {'id': 'NH002', 'date': d_str(-2), 'supplier': 'Metro Wholesale', 'items': [{'productId': 'P001', 'qty': 100, 'price': 65000}, {'productId': 'P011', 'qty': 20, 'price': 75000}], 'total': 8000000, 'status': 'completed', 'createdBy': 'Nguyễn Thắng'},
         {'id': 'NH003', 'date': d_str(-3), 'supplier': 'Vinamilk Distribution', 'items': [{'productId': 'P005', 'qty': 80, 'price': 30000}], 'total': 2400000, 'status': 'completed', 'createdBy': 'Trần Thị Mai'},
         {'id': 'NH004', 'date': d_str(-4), 'supplier': 'Tân Hiệp Phát', 'items': [{'productId': 'P004', 'qty': 150, 'price': 18000}], 'total': 2700000, 'status': 'completed', 'createdBy': 'Nguyễn Thắng'},
-        {'id': 'NH005', 'date': d_str(-5), 'supplier': 'Unilever VN', 'items': [{'productId': 'P008', 'qty': 40, 'price': 88000}, {'productId': 'P009', 'qty': 60, 'price': 25000}], 'total': 5020000, 'status': 'pending', 'createdBy': 'Lê Văn Tuyến', 'note': 'Chờ xác nhận'},
+        {'id': 'NH005', 'date': d_str(-5), 'supplier': 'Unilever Việt Nam', 'items': [{'productId': 'P008', 'qty': 40, 'price': 88000}, {'productId': 'P009', 'qty': 60, 'price': 25000}], 'total': 5020000, 'status': 'pending', 'createdBy': 'Lê Văn Tuyến', 'note': 'Chờ xác nhận'},
     ]
 
     stock_out_receipts = [
@@ -304,9 +356,43 @@ class Store:
         if self.db_path and os.path.exists(self.db_path):
             with open(self.db_path, 'r', encoding='utf-8') as f:
                 self.data: dict[str, Any] = json.load(f)
+            if self._migrate_legacy_data():
+                self.save()
         else:
             self.data = _build_seed_data()
             self.save()
+
+    def _migrate_legacy_data(self) -> bool:
+        """Upgrade legacy string-array suppliers in existing mock_db.json to structured Supplier objects."""
+        raw_suppliers = self.data.get('suppliers')
+        if isinstance(raw_suppliers, list) and raw_suppliers and all(isinstance(s, dict) for s in raw_suppliers):
+            return False
+
+        seeded_suppliers = copy.deepcopy(_build_seed_data()['suppliers'])
+        known_names = {s['name']: s for s in seeded_suppliers}
+        if isinstance(raw_suppliers, list):
+            for entry in raw_suppliers:
+                if not isinstance(entry, str):
+                    continue
+                normalized = 'Unilever Việt Nam' if entry == 'Unilever VN' else entry.strip()
+                if normalized and normalized not in known_names:
+                    new_sup = {
+                        'id': self.next_id('NCC', seeded_suppliers),
+                        'name': normalized,
+                        'phone': '',
+                        'email': '',
+                        'address': '',
+                        'status': 'active',
+                    }
+                    seeded_suppliers.append(new_sup)
+                    known_names[normalized] = new_sup
+
+        self.data['suppliers'] = seeded_suppliers
+        for collection in ('stockInReceipts', 'purchaseOrders'):
+            for row in self.data.get(collection, []):
+                if row.get('supplier') == 'Unilever VN':
+                    row['supplier'] = 'Unilever Việt Nam'
+        return True
 
     def save(self) -> None:
         if not self.db_path:
@@ -425,8 +511,38 @@ class Store:
         products = copy.deepcopy(self.data['products'])
         inventory_value = sum(p['stock'] * p['buyPrice'] for p in products)
         orders = self.data['saleOrders']
+        receipts = self.data['stockInReceipts']
         if user['role'] == 'staff':
-            orders = [o for o in orders if o['cashier'] == user['name']]
+            staff_orders = [o for o in orders if o['cashier'] == user['name']]
+            staff_receipts = [r for r in receipts if r['createdBy'] == user['name']]
+            today_str = date.today().isoformat()
+            my_today_orders = sum(1 for o in staff_orders if o['date'] == today_str)
+            low_stock_count = sum(1 for p in products if p['stock'] <= p['minStock'])
+            open_stocktaking_count = sum(
+                1 for s in self.data['stocktakingSessions'] if s.get('status') in ('pending', 'in_progress')
+            )
+            return {
+                'kpis': {
+                    'todayRevenue': 0,
+                    'monthRevenue': 0,
+                    'todayOrders': my_today_orders,
+                    'todayCost': 0,
+                    'todayProfit': 0,
+                    'inventoryValue': 0,
+                },
+                'staffMetrics': {
+                    'myTodayOrders': my_today_orders,
+                    'myTotalOrders': len(staff_orders),
+                    'lowStockCount': low_stock_count,
+                    'openStocktakingCount': open_stocktaking_count,
+                },
+                'products': products,
+                'recentSales': copy.deepcopy(staff_orders[:5]),
+                'recentReceipts': copy.deepcopy(staff_receipts[:3]),
+                'revenueByDay': [],
+                'revenueByMonth': [],
+                'topProducts': [],
+            }
 
         return {
             'kpis': {
@@ -439,7 +555,7 @@ class Store:
             },
             'products': products,
             'recentSales': copy.deepcopy(orders[:5]),
-            'recentReceipts': copy.deepcopy(self.data['stockInReceipts'][:3]),
+            'recentReceipts': copy.deepcopy(receipts[:3]),
             'revenueByDay': rev_day,
             'revenueByMonth': rev_month,
             'topProducts': top_products,
@@ -478,6 +594,7 @@ class Store:
             'categoryBreakdown': cat_breakdown,
             'topProducts': dash['topProducts'],
             'products': dash['products'],
+            'saleOrders': copy.deepcopy(self.data['saleOrders']),
             'stockInReceipts': copy.deepcopy(self.data['stockInReceipts']),
             'stockOutReceipts': copy.deepcopy(self.data['stockOutReceipts']),
         }
@@ -490,11 +607,18 @@ class Store:
         discount_raw: Any,
         payment_method: str,
         cashier_name: str,
+        customer_name: str = '',
+        customer_phone: str = '',
     ) -> tuple[dict[str, Any] | None, str | None, int]:
         if not isinstance(items, list) or not items:
             return None, 'Đơn hàng phải có ít nhất 1 sản phẩm.', 400
         if payment_method not in ('cash', 'transfer'):
             return None, 'Phương thức thanh toán không hợp lệ.', 400
+
+        clean_phone = customer_phone.strip()
+        if clean_phone and not re.fullmatch(r'0\d{9,10}', clean_phone):
+            return None, 'Số điện thoại khách hàng không hợp lệ (10-11 chữ số, bắt đầu bằng 0).', 400
+        clean_customer = customer_name.strip()
 
         try:
             discount = int(discount_raw or 0)
@@ -532,7 +656,7 @@ class Store:
         applied_discount = min(discount, subtotal)
         now = datetime.now()
 
-        new_order = {
+        new_order: dict[str, Any] = {
             'id': self.next_id('DH', self.data['saleOrders']),
             'date': now.strftime('%Y-%m-%d'),
             'time': now.strftime('%H:%M'),
@@ -543,9 +667,86 @@ class Store:
             'cashier': cashier_name,
             'paymentMethod': payment_method,
         }
+        if clean_customer:
+            new_order['customerName'] = clean_customer
+        if clean_phone:
+            new_order['customerPhone'] = clean_phone
+
         self.data['saleOrders'].insert(0, new_order)
         self.save()
         return new_order, None, 201
+
+    def receive_purchase_order(
+        self,
+        po_id: str,
+        items_payload: list[dict[str, Any]],
+        actor_name: str,
+        note: str = '',
+    ) -> tuple[dict[str, Any] | None, str | None, int]:
+        po = self.find('purchaseOrders', po_id)
+        if not po:
+            return None, 'Không tìm thấy đơn đặt hàng.', 404
+        if po.get('status') != 'sent':
+            return None, 'Chỉ có thể nhận hàng cho đơn đặt hàng đang ở trạng thái Đã gửi.', 400
+        if not isinstance(items_payload, list):
+            return None, 'Danh sách sản phẩm thực nhận không hợp lệ.', 400
+
+        qty_by_pid: dict[str, Any] = {
+            row.get('productId'): row.get('actualQty')
+            for row in items_payload
+            if isinstance(row, dict)
+        }
+
+        targets: list[tuple[dict[str, Any], int, int, int]] = []
+        for item in po['items']:
+            pid = item['productId']
+            product = self.find('products', pid)
+            if not product:
+                return None, f'Sản phẩm {pid} không còn tồn tại để nhập kho.', 400
+            raw_qty = qty_by_pid.get(pid, item['qty'])
+            if isinstance(raw_qty, bool) or isinstance(raw_qty, float) and not raw_qty.is_integer():
+                return None, 'Số lượng thực nhận phải là số nguyên >= 0.', 400
+            try:
+                actual_qty = int(raw_qty)
+            except (TypeError, ValueError):
+                return None, 'Số lượng thực nhận phải là số nguyên >= 0.', 400
+            if isinstance(raw_qty, str) and not raw_qty.strip().lstrip('+-').isdigit():
+                return None, 'Số lượng thực nhận phải là số nguyên >= 0.', 400
+            if actual_qty < 0:
+                return None, 'Số lượng thực nhận phải >= 0.', 400
+            targets.append((product, actual_qty, int(item['unitPrice']), int(item['qty'])))
+
+        if sum(actual_qty for _, actual_qty, _, _ in targets) <= 0:
+            return None, 'Phải có ít nhất 1 sản phẩm có số lượng thực nhận > 0.', 400
+
+        for product, actual_qty, _, _ in targets:
+            product['stock'] += actual_qty
+
+        receipt_items = [
+            {
+                'productId': p['id'],
+                'qty': actual_qty,
+                'price': price,
+                'orderedQty': ordered_qty,
+            }
+            for p, actual_qty, price, ordered_qty in targets
+        ]
+        receipt_total = sum(actual_qty * price for _, actual_qty, price, _ in targets)
+        receipt = {
+            'id': self.next_id('NH', self.data['stockInReceipts']),
+            'date': date.today().isoformat(),
+            'supplier': po['supplier'],
+            'purchaseOrderId': po['id'],
+            'items': receipt_items,
+            'total': receipt_total,
+            'status': 'completed',
+            'createdBy': actor_name,
+            'note': note.strip() or f"Nhập từ đơn đặt hàng {po['id']}",
+        }
+        self.data['stockInReceipts'].insert(0, receipt)
+        po['status'] = 'received'
+        self.save()
+        return {'order': po, 'receipt': receipt}, None, 200
 
     def update_purchase_order_status(
         self,
@@ -593,20 +794,31 @@ class Store:
         self,
         session_id: str,
         items_payload: list[dict[str, Any]],
+        actor_name: str,
+        action: str = 'save',
     ) -> tuple[dict[str, Any] | None, str | None, int]:
+        if action not in ('save', 'submit'):
+            return None, 'Hành động lưu kiểm kho không hợp lệ.', 400
         sess = self.find('stocktakingSessions', session_id)
         if not sess:
             return None, 'Không tìm thấy phiên kiểm kho.', 404
+        if sess.get('status') == 'completed':
+            return None, 'Phiên kiểm kho đã hoàn tất, không thể chỉnh sửa.', 400
         if not isinstance(items_payload, list):
             return None, 'Danh sách kiểm kê không hợp lệ.', 400
 
         actual_by_pid: dict[str, int | None] = {}
+        note_by_pid: dict[str, str] = {}
         for row in items_payload:
+            if not isinstance(row, dict):
+                continue
             pid = row.get('productId')
             val = row.get('actualQty')
             if val is None or val == '':
                 actual_by_pid[pid] = None
             else:
+                if isinstance(val, bool) or isinstance(val, float) and not val.is_integer():
+                    return None, 'Số lượng thực tế phải là số nguyên.', 400
                 try:
                     parsed = int(val)
                 except (TypeError, ValueError):
@@ -614,19 +826,64 @@ class Store:
                 if parsed < 0:
                     return None, 'Số lượng thực tế phải >= 0.', 400
                 actual_by_pid[pid] = parsed
+            if 'note' in row:
+                note_by_pid[pid] = str(row.get('note') or '').strip()
 
         for item in sess['items']:
-            if item['productId'] in actual_by_pid:
-                item['actualQty'] = actual_by_pid[item['productId']]
+            pid = item['productId']
+            if pid in actual_by_pid:
+                item['actualQty'] = actual_by_pid[pid]
+            if pid in note_by_pid:
+                if note_by_pid[pid]:
+                    item['note'] = note_by_pid[pid]
+                else:
+                    item.pop('note', None)
 
-        all_checked = all(item['actualQty'] is not None for item in sess['items'])
-        sess['status'] = 'completed' if all_checked else 'in_progress'
+        if action == 'submit':
+            if not all(item['actualQty'] is not None for item in sess['items']):
+                return None, 'Vui lòng nhập đầy đủ số lượng thực tế trước khi gửi duyệt.', 400
+            sess['status'] = 'pending_approval'
+            sess['submittedBy'] = actor_name
+            sess['submittedAt'] = datetime.now().strftime('%Y-%m-%d %H:%M')
+            sess.pop('reviewNote', None)
+        else:
+            sess['status'] = 'in_progress'
 
-        if all_checked:
+        self.save()
+        return sess, None, 200
+
+    def review_stocktaking(
+        self,
+        session_id: str,
+        action: str,
+        reviewer_name: str,
+        review_note: str = '',
+    ) -> tuple[dict[str, Any] | None, str | None, int]:
+        if action not in ('approve', 'reject'):
+            return None, 'Hành động duyệt kiểm kho không hợp lệ.', 400
+        sess = self.find('stocktakingSessions', session_id)
+        if not sess:
+            return None, 'Không tìm thấy phiên kiểm kho.', 404
+        if sess.get('status') == 'completed':
+            return None, 'Phiên kiểm kho đã hoàn tất trước đó.', 400
+
+        if action == 'approve':
+            if not all(item['actualQty'] is not None for item in sess['items']):
+                return None, 'Vui lòng nhập đầy đủ số lượng thực tế trước khi chốt kiểm kê.', 400
             for item in sess['items']:
                 product = self.find('products', item['productId'])
                 if product and item['actualQty'] is not None:
                     product['stock'] = int(item['actualQty'])
+            sess['status'] = 'completed'
+            sess['confirmedBy'] = reviewer_name
+            sess['confirmedAt'] = datetime.now().strftime('%Y-%m-%d %H:%M')
+            if review_note.strip():
+                sess['reviewNote'] = review_note.strip()
+            else:
+                sess.pop('reviewNote', None)
+        else:
+            sess['status'] = 'in_progress'
+            sess['reviewNote'] = review_note.strip() or 'Quản lý yêu cầu kiểm đếm lại.'
 
         self.save()
         return sess, None, 200
@@ -636,8 +893,9 @@ class Store:
         report_id: str,
         new_status: str,
         reviewer_name: str,
+        note: str = '',
     ) -> tuple[dict[str, Any] | None, str | None, int]:
-        if new_status not in ('reviewed', 'resolved'):
+        if new_status not in ('reviewed', 'resolved', 'rejected'):
             return None, 'Trạng thái báo cáo lệch kho không hợp lệ.', 400
 
         report = self.find('discrepancyReports', report_id)
@@ -652,5 +910,364 @@ class Store:
 
         report['status'] = new_status
         report['reviewedBy'] = reviewer_name
+        if note.strip():
+            report['note'] = note.strip()
         self.save()
         return report, None, 200
+
+    # --- Unified Store API for JSON fallback backend ---
+
+    def get_meta(self) -> dict[str, Any]:
+        return {
+            'categories': self.data['categories'],
+            'suppliers': [s['name'] if isinstance(s, dict) else s for s in self.data['suppliers']],
+            'supplierItems': self.data['suppliers'],
+        }
+
+    def list_suppliers(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(self.data['suppliers'])
+
+    def create_supplier(self, fields: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None, int]:
+        name_lower = fields['name'].lower()
+        if any(s['name'].strip().lower() == name_lower for s in self.data['suppliers']):
+            return None, f"Nhà cung cấp '{fields['name']}' đã tồn tại.", 409
+        if any(s.get('phone', '').strip() == fields['phone'] for s in self.data['suppliers']):
+            return None, f"Số điện thoại '{fields['phone']}' đã được sử dụng.", 409
+        new_supplier: dict[str, Any] = {
+            'id': self.next_id('NCC', self.data['suppliers']),
+            'name': fields['name'],
+            'phone': fields['phone'],
+            'email': fields['email'],
+            'address': fields['address'],
+            'status': fields['status'],
+        }
+        if fields.get('note'):
+            new_supplier['note'] = fields['note']
+        self.data['suppliers'].append(new_supplier)
+        self.save()
+        return new_supplier, None, 201
+
+    def update_supplier(self, sup_id: str, fields: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None, int]:
+        supplier = self.find('suppliers', sup_id)
+        if not supplier:
+            return None, 'Không tìm thấy nhà cung cấp.', 404
+        new_name = fields.get('name', supplier['name'])
+        new_phone = fields.get('phone', supplier.get('phone', ''))
+        if any(s['id'] != sup_id and s['name'].strip().lower() == new_name.lower() for s in self.data['suppliers']):
+            return None, f"Nhà cung cấp '{new_name}' đã tồn tại.", 409
+        if new_phone and any(s['id'] != sup_id and s.get('phone', '').strip() == new_phone for s in self.data['suppliers']):
+            return None, f"Số điện thoại '{new_phone}' đã được sử dụng.", 409
+        old_name = supplier['name']
+        for k, v in fields.items():
+            if k == 'note' and not v:
+                supplier.pop('note', None)
+            else:
+                supplier[k] = v
+        if old_name != supplier['name']:
+            for po in self.data['purchaseOrders']:
+                if po.get('supplier') == old_name:
+                    po['supplier'] = supplier['name']
+            for rec in self.data['stockInReceipts']:
+                if rec.get('supplier') == old_name:
+                    rec['supplier'] = supplier['name']
+        self.save()
+        return supplier, None, 200
+
+    def delete_supplier(self, sup_id: str) -> tuple[bool, str | None, int]:
+        supplier = self.find('suppliers', sup_id)
+        if not supplier:
+            return False, 'Không tìm thấy nhà cung cấp.', 404
+        sup_name = supplier['name']
+        if any(po.get('supplier') == sup_name for po in self.data['purchaseOrders']) or any(
+            r.get('supplier') == sup_name for r in self.data['stockInReceipts']
+        ):
+            return False, 'Không thể xóa nhà cung cấp đã phát sinh đơn đặt hàng hoặc phiếu nhập.', 400
+        self.data['suppliers'].remove(supplier)
+        self.save()
+        return True, None, 200
+
+    def list_products(self, q: str = '', category: str = '', stock_filter: str = '') -> list[dict[str, Any]]:
+        items = self.data['products']
+        ql = q.strip().lower()
+        if ql:
+            items = [
+                p for p in items
+                if ql in p['name'].lower() or ql in p['sku'].lower() or ql in p.get('barcode', '').lower()
+            ]
+        if category and category != 'Tất cả':
+            items = [p for p in items if p['category'] == category]
+        if stock_filter == 'out':
+            items = [p for p in items if p['stock'] == 0]
+        elif stock_filter == 'low':
+            items = [p for p in items if 0 < p['stock'] <= p['minStock']]
+        return copy.deepcopy(items)
+
+    def create_product(self, fields: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None, int]:
+        sku_lower = fields['sku'].lower()
+        if any(p['sku'].strip().lower() == sku_lower for p in self.data['products']):
+            return None, f"Mã SKU '{fields['sku']}' đã tồn tại.", 409
+        new_product = {'id': self.next_id('P', self.data['products']), **fields}
+        if not new_product.get('barcode'):
+            new_product['barcode'] = f"89348{int(new_product['id'][1:]):08d}"
+        if new_product.get('expiry') is None:
+            new_product.pop('expiry', None)
+        self.data['products'].append(new_product)
+        self.save()
+        return new_product, None, 201
+
+    def update_product(self, product_id: str, fields: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None, int]:
+        product = self.find('products', product_id)
+        if not product:
+            return None, 'Không tìm thấy sản phẩm.', 404
+        if 'sku' in fields:
+            sku_lower = fields['sku'].lower()
+            if any(p['id'] != product_id and p['sku'].strip().lower() == sku_lower for p in self.data['products']):
+                return None, f"Mã SKU '{fields['sku']}' đã tồn tại.", 409
+        for k, v in fields.items():
+            if k == 'expiry' and v is None:
+                product.pop('expiry', None)
+            else:
+                product[k] = v
+        self.save()
+        return product, None, 200
+
+    def delete_product(self, product_id: str) -> tuple[bool, str | None, int]:
+        product = self.find('products', product_id)
+        if not product:
+            return False, 'Không tìm thấy sản phẩm.', 404
+        for coll in ('saleOrders', 'purchaseOrders', 'stockInReceipts', 'stockOutReceipts'):
+            for record in self.data.get(coll, []):
+                if any(item.get('productId') == product_id for item in record.get('items', [])):
+                    return False, 'Không thể xóa sản phẩm đã phát sinh giao dịch.', 400
+        self.data['products'].remove(product)
+        self.save()
+        return True, None, 200
+
+    def list_orders(self, user: dict[str, Any]) -> list[dict[str, Any]]:
+        orders = self.data['saleOrders']
+        if user.get('role') == 'staff':
+            orders = [o for o in orders if o['cashier'] == user['name']]
+        return copy.deepcopy(orders)
+
+    def get_stock_history(self, user: dict[str, Any]) -> dict[str, Any]:
+        stock_in = self.data['stockInReceipts']
+        stock_out = self.data['stockOutReceipts']
+        if user.get('role') == 'staff':
+            stock_in = [r for r in stock_in if r.get('createdBy') == user['name']]
+            stock_out = [r for r in stock_out if r.get('createdBy') == user['name']]
+        return {
+            'stockInReceipts': copy.deepcopy(stock_in),
+            'stockOutReceipts': copy.deepcopy(stock_out),
+        }
+
+    def list_purchase_orders(self, receivable_only: bool = False) -> list[dict[str, Any]]:
+        orders = self.data['purchaseOrders']
+        if receivable_only:
+            return copy.deepcopy([po for po in orders if po.get('status') == 'sent'])
+        return copy.deepcopy(orders)
+
+    def create_purchase_order(
+        self,
+        supplier_name: str,
+        items: list[dict[str, Any]],
+        status: str,
+        actor_name: str,
+        expected_date: str | None = None,
+        note: str | None = None,
+    ) -> tuple[dict[str, Any] | None, str | None, int]:
+        if not supplier_name:
+            return None, 'Vui lòng chọn nhà cung cấp.', 400
+        if not isinstance(items, list) or not items:
+            return None, 'Đơn đặt hàng phải có ít nhất 1 sản phẩm.', 400
+        if status not in ('draft', 'sent'):
+            return None, 'Trạng thái khởi tạo chỉ có thể là draft hoặc sent.', 400
+        clean_items: list[dict[str, Any]] = []
+        for line in items:
+            pid = line.get('productId')
+            if not self.find('products', pid):
+                return None, f'Không tìm thấy sản phẩm {pid}.', 404
+            try:
+                qty = int(line.get('qty', 0))
+                unit_price = int(float(line.get('unitPrice', 0)))
+            except (TypeError, ValueError):
+                return None, 'Số lượng hoặc đơn giá nhập không hợp lệ.', 400
+            if qty <= 0 or unit_price < 0:
+                return None, 'Số lượng phải > 0 và đơn giá >= 0.', 400
+            clean_items.append({'productId': pid, 'qty': qty, 'unitPrice': unit_price})
+        total = sum(i['qty'] * i['unitPrice'] for i in clean_items)
+        new_po: dict[str, Any] = {
+            'id': self.next_id('DDH', self.data['purchaseOrders']),
+            'date': date.today().isoformat(),
+            'supplier': supplier_name,
+            'items': clean_items,
+            'total': total,
+            'status': status,
+            'createdBy': actor_name,
+        }
+        if expected_date:
+            new_po['expectedDate'] = expected_date
+        if note:
+            new_po['note'] = note
+        self.data['purchaseOrders'].insert(0, new_po)
+        self.save()
+        return new_po, None, 201
+
+    def list_stocktaking(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(self.data['stocktakingSessions'])
+
+    def create_stocktaking(
+        self,
+        title: str,
+        product_codes: list[str],
+        actor_name: str,
+        scheduled_date: str | None = None,
+    ) -> tuple[dict[str, Any] | None, str | None, int]:
+        if not title:
+            return None, 'Tiêu đề phiên kiểm kho không được để trống.', 400
+        if not isinstance(product_codes, list) or not product_codes:
+            return None, 'Vui lòng chọn ít nhất 1 sản phẩm để kiểm.', 400
+        session_items: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for pid in product_codes:
+            if pid in seen:
+                continue
+            product = self.find('products', pid)
+            if not product:
+                return None, f'Không tìm thấy sản phẩm {pid}.', 404
+            seen.add(pid)
+            session_items.append({'productId': pid, 'systemQty': product['stock'], 'actualQty': None})
+        today_str = date.today().isoformat()
+        new_session = {
+            'id': self.next_id('KK', self.data['stocktakingSessions']),
+            'date': today_str,
+            'title': title,
+            'createdBy': actor_name,
+            'status': 'pending',
+            'items': session_items,
+            'scheduledDate': scheduled_date or today_str,
+        }
+        self.data['stocktakingSessions'].insert(0, new_session)
+        self.save()
+        return new_session, None, 201
+
+    def list_discrepancies(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(self.data['discrepancyReports'])
+
+    def create_discrepancy(
+        self,
+        product_code: str,
+        actual_qty_raw: Any,
+        reason: str,
+        location: str,
+        note: str,
+        reporter_name: str,
+    ) -> tuple[dict[str, Any] | None, str | None, int]:
+        if not product_code or actual_qty_raw is None or actual_qty_raw == '':
+            return None, 'Vui lòng chọn sản phẩm và nhập số lượng thực tế.', 400
+        if not reason:
+            return None, 'Vui lòng chọn lý do lệch kho.', 400
+        product = self.find('products', product_code)
+        if not product:
+            return None, 'Không tìm thấy sản phẩm.', 404
+        try:
+            actual_qty = int(actual_qty_raw)
+        except (TypeError, ValueError):
+            return None, 'Số lượng thực tế không hợp lệ.', 400
+        if actual_qty < 0:
+            return None, 'Số lượng thực tế phải >= 0.', 400
+        system_qty = int(product['stock'])
+        new_report: dict[str, Any] = {
+            'id': self.next_id('LK', self.data['discrepancyReports']),
+            'date': date.today().isoformat(),
+            'reportedBy': reporter_name,
+            'productId': product_code,
+            'location': location.strip(),
+            'systemQty': system_qty,
+            'actualQty': actual_qty,
+            'diff': actual_qty - system_qty,
+            'reason': reason,
+            'status': 'pending',
+        }
+        if note.strip():
+            new_report['note'] = note.strip()
+        self.data['discrepancyReports'].insert(0, new_report)
+        self.save()
+        return new_report, None, 201
+
+    def list_employees(self) -> list[dict[str, Any]]:
+        return [_safe_employee(e) for e in self.data['employees']]
+
+    def create_employee(self, data: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None, int]:
+        name = str(data.get('name') or '').strip()
+        username = str(data.get('username') or '').strip()
+        role = str(data.get('role') or 'staff')
+        status = str(data.get('status') or 'active')
+        password = str(data.get('password') or '')
+        if not name or not username:
+            return None, 'Họ tên và username không được để trống.', 400
+        if role not in ('manager', 'staff'):
+            return None, 'Vai trò không hợp lệ.', 400
+        if status not in ('active', 'inactive'):
+            return None, 'Trạng thái không hợp lệ.', 400
+        if password and len(password) < 4:
+            return None, 'Mật khẩu phải có ít nhất 4 ký tự.', 400
+        if self.find_employee_by_username(username):
+            return None, f"Username '{username}' đã tồn tại.", 409
+        emp = {
+            'id': self.next_id('E', self.data['employees']),
+            'name': name,
+            'username': username,
+            'passwordHash': generate_password_hash(password or '123456'),
+            'phone': str(data.get('phone') or '').strip(),
+            'role': role,
+            'status': status,
+            'joinDate': date.today().isoformat(),
+            'email': str(data.get('email') or '').strip(),
+            'avatar': _initials(name),
+        }
+        self.data['employees'].append(emp)
+        self.save()
+        return _safe_employee(emp), None, 201
+
+    def update_employee(self, emp_id: str, data: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None, int]:
+        emp = self.find('employees', emp_id)
+        if not emp:
+            return None, 'Không tìm thấy nhân viên.', 404
+        name = str(data.get('name') if 'name' in data else emp['name']).strip()
+        username = str(data.get('username') if 'username' in data else emp['username']).strip()
+        role = str(data.get('role') if 'role' in data else emp['role'])
+        status = str(data.get('status') if 'status' in data else emp['status'])
+        if not name or not username:
+            return None, 'Họ tên và username không được để trống.', 400
+        if role not in ('manager', 'staff') or status not in ('active', 'inactive'):
+            return None, 'Vai trò hoặc trạng thái không hợp lệ.', 400
+        existing_user = self.find_employee_by_username(username)
+        if existing_user and existing_user['id'] != emp_id:
+            return None, f"Username '{username}' đã tồn tại.", 409
+        emp['name'] = name
+        emp['username'] = username
+        emp['phone'] = str(data.get('phone', emp.get('phone', ''))).strip()
+        emp['email'] = str(data.get('email', emp.get('email', ''))).strip()
+        emp['role'] = role
+        emp['status'] = status
+        emp['avatar'] = _initials(name)
+        self.save()
+        return _safe_employee(emp), None, 200
+
+    def toggle_employee_status(self, emp_id: str) -> tuple[dict[str, Any] | None, str | None, int]:
+        emp = self.find('employees', emp_id)
+        if not emp:
+            return None, 'Không tìm thấy nhân viên.', 404
+        emp['status'] = 'inactive' if emp.get('status') == 'active' else 'active'
+        self.save()
+        return _safe_employee(emp), None, 200
+
+    def reset_employee_password(self, emp_id: str, new_pw: str) -> tuple[bool, str | None, int]:
+        emp = self.find('employees', emp_id)
+        if not emp:
+            return False, 'Không tìm thấy nhân viên.', 404
+        if len(new_pw) < 4:
+            return False, 'Mật khẩu mới phải ít nhất 4 ký tự.', 400
+        emp['passwordHash'] = generate_password_hash(new_pw)
+        self.save()
+        return True, None, 200

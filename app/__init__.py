@@ -17,9 +17,10 @@ def get_db_connection():
     import mysql.connector
     return mysql.connector.connect(
         host=Config.MYSQL_HOST,
+        port=Config.MYSQL_PORT,
         user=Config.MYSQL_USER,
         password=Config.MYSQL_PASSWORD,
-        database=Config.MYSQL_DB
+        database=Config.MYSQL_DB,
     )
 
 
@@ -30,7 +31,18 @@ def create_app(config_class=Config, store_path: str | None = _DEFAULT_SENTINEL):
     if Session is not None:
         Session(app)
 
-    app.store = Store(db_path=store_path)
+    backend = str(app.config.get('STORAGE_BACKEND', 'mysql')).lower()
+    if store_path != _DEFAULT_SENTINEL or backend == 'json':
+        app.store = Store(db_path=store_path)
+    else:
+        from app.models.mysql_store import MySQLStore
+        app.store = MySQLStore(
+            host=app.config['MYSQL_HOST'],
+            port=int(app.config.get('MYSQL_PORT', 3306)),
+            user=app.config['MYSQL_USER'],
+            password=app.config['MYSQL_PASSWORD'],
+            database=app.config['MYSQL_DB'],
+        )
 
     @app.after_request
     def add_cors_headers(response):

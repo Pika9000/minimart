@@ -1,6 +1,7 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../api/client";
-import { AuthUser, Product, SaleOrder, fmt, localIsoDate } from "../types";
+import { AuthUser, fmt, Product, SaleOrder } from "../types";
+import { addDays, formatDate, formatTime } from "../utils/format";
 
 export default function Invoices({ user }: { user: AuthUser }) {
   const [saleOrders, setSaleOrders] = useState<SaleOrder[]>([]);
@@ -15,27 +16,29 @@ export default function Invoices({ user }: { user: AuthUser }) {
     void Promise.all([
       apiRequest<SaleOrder[]>("/api/orders"),
       apiRequest<Product[]>("/api/products"),
-    ]).then(([ords, prods]) => {
-      setSaleOrders(ords);
-      setProducts(prods);
+    ]).then(([ordersData, productsData]) => {
+      setSaleOrders(ordersData);
+      setProducts(productsData);
     });
   }, []);
 
   const isManager = user.role === "manager";
-  const todayStr = localIsoDate(0);
-  const yesterdayStr = localIsoDate(-1);
-  const myOrders = isManager ? saleOrders : saleOrders.filter((o) => o.cashier === user.name);
+  const latestDate = [...saleOrders.map((order) => order.date)].sort().at(-1) ?? "";
+  const previousDate = latestDate ? addDays(latestDate, -1) : "";
 
-  const filtered = myOrders.filter((o) => {
+  const filtered = saleOrders.filter((o) => {
+    const q = search.trim().toLowerCase();
     const matchSearch =
-      search === "" ||
-      o.id.toLowerCase().includes(search.toLowerCase()) ||
-      o.cashier.toLowerCase().includes(search.toLowerCase());
+      !q ||
+      o.id.toLowerCase().includes(q) ||
+      o.cashier.toLowerCase().includes(q) ||
+      (o.customerName ?? "").toLowerCase().includes(q) ||
+      (o.customerPhone ?? "").includes(q);
     const matchPay = payFilter === "all" || o.paymentMethod === payFilter;
     const matchDate = dateFilter === "all"
       ? true
-      : dateFilter === "today" ? o.date === todayStr
-      : o.date === yesterdayStr;
+      : dateFilter === "today" ? o.date === latestDate
+      : o.date === previousDate;
     return matchSearch && matchPay && matchDate;
   });
 
@@ -45,27 +48,25 @@ export default function Invoices({ user }: { user: AuthUser }) {
   const transferCount = filtered.filter((o) => o.paymentMethod === "transfer").length;
 
   const exportCsv = () => {
-    const header = ["MaDon", "Ngay", "Gio", "ThuNgan", "PhuongThuc", "TamTinh", "GiamGia", "TongTien", "SanPham"];
-    const rows = filtered.map((o) => [
-      o.id,
-      o.date,
-      o.time,
-      o.cashier,
-      o.paymentMethod === "cash" ? "Tiền mặt" : "Chuyển khoản",
-      String(o.subtotal),
-      String(o.discount),
-      String(o.total),
-      o.items.map((i) => `${i.name} x${i.qty}`).join("; "),
-    ]);
-    const csv = [header, ...rows]
-      .map((r) => r.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(","))
-      .join("\n");
-    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `hoa-don-${todayStr}.csv`;
-    a.click();
+    const rows = [
+      ["Mã hóa đơn", "Ngày", "Giờ", "Khách hàng", "SĐT", "Thu ngân", "Thanh toán", "Tổng tiền"],
+      ...filtered.map((order) => [
+        order.id,
+        order.date,
+        order.time,
+        order.customerName ?? "",
+        order.customerPhone ?? "",
+        order.cashier,
+        order.paymentMethod === "cash" ? "Tiền mặt" : "Chuyển khoản",
+        String(order.total),
+      ]),
+    ];
+    const content = "\uFEFF" + rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "lich-su-hoa-don.csv";
+    link.click();
     URL.revokeObjectURL(url);
   };
 
@@ -74,7 +75,7 @@ export default function Invoices({ user }: { user: AuthUser }) {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-slate-800">Lịch sử hóa đơn</h1>
-          <p className="text-slate-400 text-sm mt-0.5">{isManager ? "Tất cả hóa đơn" : "Hóa đơn của bạn"} · {myOrders.length} hóa đơn</p>
+          <p className="text-slate-400 text-sm mt-0.5">{isManager ? "Tất cả hóa đơn" : "Hóa đơn của bạn"} · {saleOrders.length} hóa đơn</p>
         </div>
         <button onClick={exportCsv} className="border border-slate-200 text-slate-600 hover:bg-slate-50 text-sm font-medium px-4 py-2 rounded-lg transition-colors flex items-center gap-2">
           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
@@ -102,7 +103,7 @@ export default function Invoices({ user }: { user: AuthUser }) {
       <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-4 flex gap-3 flex-wrap items-center">
         <div className="relative flex-1 min-w-[200px]">
           <svg className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Tìm mã hóa đơn, thu ngân..."
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Tìm mã hóa đơn, thu ngân, khách hàng..."
             className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400" />
         </div>
         <div className="flex gap-1.5">
@@ -138,11 +139,11 @@ export default function Invoices({ user }: { user: AuthUser }) {
               <tr key={o.id} className="hover:bg-slate-50/50 transition-colors">
                 <td className="px-4 py-3 font-mono text-xs font-bold text-blue-600">{o.id}</td>
                 <td className="px-4 py-3 text-slate-500 text-xs">
-                  {o.date}<br /><span className="font-mono text-slate-400">{o.time}</span>
+                  {formatDate(o.date)}<br /><span className="font-mono text-slate-400">{formatTime(o.time)}</span>
                 </td>
                 <td className="px-4 py-3 text-slate-600 text-xs max-w-[180px]">
                   <p className="truncate">{o.items.map((i) => `${i.name} x${i.qty}`).join(", ")}</p>
-                  <p className="text-slate-400 mt-0.5">{o.items.length} sản phẩm</p>
+                  <p className="text-slate-400 mt-0.5">{o.items.length} sản phẩm{o.customerName ? ` · ${o.customerName}` : ""}</p>
                 </td>
                 <td className="px-4 py-3 font-mono text-xs text-slate-500">{fmt(o.subtotal)}</td>
                 <td className="px-4 py-3 font-mono text-xs text-emerald-600">{o.discount > 0 ? `-${fmt(o.discount)}` : "—"}</td>
@@ -188,9 +189,11 @@ export default function Invoices({ user }: { user: AuthUser }) {
                 <p className="text-center text-sm font-black text-slate-800 uppercase tracking-widest mb-2">Hóa đơn bán hàng</p>
                 <div className="space-y-0.5 text-xs">
                   <div className="flex justify-between"><span className="text-slate-500">Mã HĐ</span><span className="font-mono font-bold text-blue-600">{detail.id}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-500">Ngày giờ</span><span className="font-mono">{detail.date} {detail.time}</span></div>
+                  <div className="flex justify-between"><span className="text-slate-500">Ngày giờ</span><span className="font-mono">{formatDate(detail.date)} · {formatTime(detail.time)}</span></div>
                   <div className="flex justify-between"><span className="text-slate-500">Thu ngân</span><span className="font-medium">{detail.cashier}</span></div>
                   <div className="flex justify-between"><span className="text-slate-500">Thanh toán</span><span>{detail.paymentMethod === "cash" ? "Tiền mặt" : "Chuyển khoản"}</span></div>
+                  {detail.customerName && <div className="flex justify-between"><span className="text-slate-500">Khách hàng</span><span>{detail.customerName}</span></div>}
+                  {detail.customerPhone && <div className="flex justify-between"><span className="text-slate-500">SĐT khách</span><span className="font-mono">{detail.customerPhone}</span></div>}
                 </div>
               </div>
 

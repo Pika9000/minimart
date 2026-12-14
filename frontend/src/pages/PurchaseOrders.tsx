@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "../api/client";
-import { Product, PurchaseOrder, SUPPLIERS, fmt } from "../types";
+import ReceiveOrderModal from "../components/ReceiveOrderModal";
+import { fmt, Product, PurchaseOrder, Supplier } from "../types";
+import { formatDate } from "../utils/format";
 
 type POStatus = "draft" | "sent" | "received" | "cancelled";
 
@@ -14,45 +16,55 @@ const STATUS_META: Record<POStatus, { label: string; color: string; bg: string }
 interface CartItem { productId: string; qty: number; unitPrice: number; }
 
 export default function PurchaseOrders() {
-  const [orders, setOrders] = useState<PurchaseOrder[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   const [tab, setTab] = useState<"list" | "create">("list");
   const [statusFilter, setStatusFilter] = useState<"all" | POStatus>("all");
   const [search, setSearch] = useState("");
   const [productSearch, setProductSearch] = useState("");
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [supplier, setSupplier] = useState(SUPPLIERS[0]);
+  const [supplier, setSupplier] = useState("");
   const [expectedDate, setExpectedDate] = useState("");
   const [note, setNote] = useState("");
   const [detailOrder, setDetailOrder] = useState<PurchaseOrder | null>(null);
-  const [errorMsg, setErrorMsg] = useState("");
+  const [receivingOrder, setReceivingOrder] = useState<PurchaseOrder | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [message, setMessage] = useState("");
 
-  const loadAll = async () => {
-    const [poList, prodList] = await Promise.all([
+  const loadData = async () => {
+    const [poList, prodList, supList] = await Promise.all([
       apiRequest<PurchaseOrder[]>("/api/purchase-orders"),
       apiRequest<Product[]>("/api/products"),
+      apiRequest<Supplier[]>("/api/suppliers"),
     ]);
     setOrders(poList);
     setProducts(prodList);
+    setSuppliers(supList);
+    const active = supList.filter((s) => s.status === "active");
+    setSupplier((prev) => prev || active[0]?.name || "");
   };
 
   useEffect(() => {
-    void loadAll().catch((err) => setErrorMsg(err instanceof Error ? err.message : "Lỗi tải dữ liệu."));
+    void loadData();
   }, []);
 
+  const activeSuppliers = suppliers.filter((item) => item.status === "active");
   const lowStockProducts = products.filter((p) => p.stock <= p.minStock);
   const filteredOrders = orders.filter((o) => {
     const matchStatus = statusFilter === "all" || o.status === statusFilter;
-    const matchSearch =
-      search === "" ||
-      o.id.toLowerCase().includes(search.toLowerCase()) ||
-      o.supplier.toLowerCase().includes(search.toLowerCase());
+    const q = search.trim().toLowerCase();
+    const matchSearch = !q || o.id.toLowerCase().includes(q) || o.supplier.toLowerCase().includes(q);
     return matchStatus && matchSearch;
   });
   const filteredProducts = products.filter((p) =>
-    p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
-    p.sku.toLowerCase().includes(productSearch.toLowerCase())
+    p.name.toLowerCase().includes(productSearch.toLowerCase()) || p.sku.toLowerCase().includes(productSearch.toLowerCase()),
   );
+
+  const notify = (text: string) => {
+    setMessage(text);
+    window.setTimeout(() => setMessage(""), 3000);
+  };
 
   const addToCart = (pid: string) => {
     const p = products.find((x) => x.id === pid);
@@ -72,10 +84,10 @@ export default function PurchaseOrders() {
   const totalAmount = cart.reduce((a, c) => a + c.qty * c.unitPrice, 0);
 
   const saveOrder = async (asDraft: boolean) => {
-    if (cart.length === 0) return;
-    setErrorMsg("");
+    if (cart.length === 0 || !supplier || cart.some((item) => item.qty <= 0 || item.unitPrice < 0)) return;
+    setSubmitting(true);
     try {
-      const newOrder = await apiRequest<PurchaseOrder>("/api/purchase-orders", {
+      await apiRequest<PurchaseOrder>("/api/purchase-orders", {
         method: "POST",
         body: JSON.stringify({
           supplier,
@@ -85,37 +97,35 @@ export default function PurchaseOrders() {
           note: note || undefined,
         }),
       });
-      setOrders((prev) => [newOrder, ...prev]);
       setCart([]);
-      setSupplier(SUPPLIERS[0]);
+      setSupplier(activeSuppliers[0]?.name ?? "");
       setExpectedDate("");
       setNote("");
       setTab("list");
+      await loadData();
+      notify(asDraft ? "Đã lưu đơn đặt hàng nháp" : "Đã tạo và gửi đơn đặt hàng");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Không thể tạo đơn đặt hàng.");
+      notify(err instanceof Error ? err.message : "Không thể tạo đơn đặt hàng.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const updateStatus = async (id: string, status: POStatus) => {
-    setErrorMsg("");
     try {
-      const updated = await apiRequest<PurchaseOrder>(`/api/purchase-orders/${id}/status`, {
+      await apiRequest<PurchaseOrder>(`/api/purchase-orders/${id}/status`, {
         method: "PATCH",
         body: JSON.stringify({ status }),
       });
-      setOrders((prev) => prev.map((o) => (o.id === id ? updated : o)));
-      if (status === "received") {
-        const refreshedProducts = await apiRequest<Product[]>("/api/products");
-        setProducts(refreshedProducts);
-      }
+      await loadData();
+      notify(status === "sent" ? "Đã gửi đơn đến nhà cung cấp" : "Đã hủy đơn đặt hàng");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Không thể cập nhật trạng thái.");
+      notify(err instanceof Error ? err.message : "Không thể cập nhật trạng thái đơn.");
     }
   };
 
   return (
     <div className="p-6 space-y-5 max-w-[1400px]">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-slate-800">Đặt hàng nhà cung cấp</h1>
@@ -127,13 +137,8 @@ export default function PurchaseOrders() {
         </div>
       </div>
 
-      {errorMsg && (
-        <div className="bg-red-50 border border-red-200 text-red-600 text-xs rounded-xl px-4 py-2.5">{errorMsg}</div>
-      )}
-
       {tab === "list" ? (
         <>
-          {/* Low stock banner */}
           {lowStockProducts.length > 0 && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
               <span className="text-xl shrink-0">⚠️</span>
@@ -150,7 +155,6 @@ export default function PurchaseOrders() {
             </div>
           )}
 
-          {/* Filters */}
           <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-4 flex gap-3 flex-wrap items-center">
             <div className="relative flex-1 min-w-[200px]">
               <svg className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
@@ -167,7 +171,6 @@ export default function PurchaseOrders() {
             </div>
           </div>
 
-          {/* Table */}
           <div className="bg-white rounded-xl border border-slate-100 shadow-sm overflow-hidden">
             <table className="w-full text-sm">
               <thead>
@@ -183,9 +186,9 @@ export default function PurchaseOrders() {
                   return (
                     <tr key={o.id} className="hover:bg-slate-50/50 transition-colors">
                       <td className="px-4 py-3 font-mono text-xs font-bold text-blue-600">{o.id}</td>
-                      <td className="px-4 py-3 text-slate-600 text-sm">{o.date}</td>
+                      <td className="px-4 py-3 text-slate-600 text-sm">{formatDate(o.date)}</td>
                       <td className="px-4 py-3 font-medium text-slate-700">{o.supplier}</td>
-                      <td className="px-4 py-3 text-slate-500 text-sm">{o.expectedDate ?? "—"}</td>
+                      <td className="px-4 py-3 text-slate-500 text-sm">{formatDate(o.expectedDate)}</td>
                       <td className="px-4 py-3 font-mono text-center text-slate-600">{o.items.length}</td>
                       <td className="px-4 py-3 font-mono font-bold text-slate-800">{fmt(o.total)}</td>
                       <td className="px-4 py-3">
@@ -195,7 +198,7 @@ export default function PurchaseOrders() {
                         <div className="flex gap-1">
                           <button onClick={() => setDetailOrder(o)} className="text-xs text-blue-600 hover:bg-blue-50 px-2 py-1 rounded-lg transition-colors font-medium">Chi tiết</button>
                           {o.status === "sent" && (
-                            <button onClick={() => void updateStatus(o.id, "received")} className="text-xs text-emerald-600 hover:bg-emerald-50 px-2 py-1 rounded-lg transition-colors font-medium">Xác nhận nhận</button>
+                            <button onClick={() => setReceivingOrder(o)} className="text-xs text-emerald-600 hover:bg-emerald-50 px-2 py-1 rounded-lg transition-colors font-medium">Nhận hàng</button>
                           )}
                           {o.status === "draft" && (
                             <>
@@ -214,11 +217,8 @@ export default function PurchaseOrders() {
           </div>
         </>
       ) : (
-        /* Create form */
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-          {/* Product picker */}
           <div className="lg:col-span-3 space-y-3">
-            {/* Low stock suggestion */}
             <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-4">
               <p className="text-sm font-semibold text-slate-700 mb-2">Sản phẩm cần nhập (tồn thấp)</p>
               <div className="flex flex-wrap gap-2">
@@ -254,15 +254,15 @@ export default function PurchaseOrders() {
             </div>
           </div>
 
-          {/* Order form */}
           <div className="lg:col-span-2 bg-white rounded-xl border border-slate-100 shadow-sm p-5 space-y-4">
             <h2 className="font-bold text-slate-800">Đơn đặt hàng mới</h2>
             <div>
               <label className="text-xs font-medium text-slate-600 mb-1 block">Nhà cung cấp</label>
               <select value={supplier} onChange={(e) => setSupplier(e.target.value)}
                 className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30">
-                {SUPPLIERS.map((s) => <option key={s}>{s}</option>)}
+                {activeSuppliers.map((item) => <option key={item.id} value={item.name}>{item.name}</option>)}
               </select>
+              {activeSuppliers.length === 0 && <p className="text-xs text-red-500 mt-1">Chưa có nhà cung cấp đang hoạt động.</p>}
             </div>
             <div>
               <label className="text-xs font-medium text-slate-600 mb-1 block">Ngày nhận dự kiến</label>
@@ -270,17 +270,17 @@ export default function PurchaseOrders() {
                 className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30" />
             </div>
 
-            {/* Cart items */}
             {cart.length === 0 ? (
               <div className="text-center py-8 text-slate-300 text-sm">Chưa có sản phẩm nào</div>
             ) : (
               <div className="space-y-2 max-h-56 overflow-y-auto">
                 {cart.map((item) => {
                   const p = products.find((x) => x.id === item.productId);
+                  if (!p) return null;
                   return (
                     <div key={item.productId} className="bg-slate-50 rounded-xl p-3 space-y-2">
                       <div className="flex justify-between items-start">
-                        <p className="text-xs font-semibold text-slate-700 leading-tight flex-1 pr-2">{p?.name ?? item.productId}</p>
+                        <p className="text-xs font-semibold text-slate-700 leading-tight flex-1 pr-2">{p.name}</p>
                         <button onClick={() => removeFromCart(item.productId)} className="text-slate-300 hover:text-red-400 transition-colors">
                           <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path d="M6 18L18 6M6 6l12 12"/></svg>
                         </button>
@@ -316,11 +316,11 @@ export default function PurchaseOrders() {
                 <span className="text-lg font-black text-blue-600 font-mono">{fmt(totalAmount)}</span>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <button onClick={() => void saveOrder(true)} disabled={cart.length === 0}
+                <button onClick={() => void saveOrder(true)} disabled={submitting || cart.length === 0 || !supplier}
                   className="py-2.5 border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 rounded-lg text-sm font-medium transition-colors">
                   Lưu nháp
                 </button>
-                <button onClick={() => void saveOrder(false)} disabled={cart.length === 0}
+                <button onClick={() => void saveOrder(false)} disabled={submitting || cart.length === 0 || !supplier}
                   className="py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-lg text-sm font-semibold transition-colors">
                   Gửi nhà cung cấp
                 </button>
@@ -330,14 +330,13 @@ export default function PurchaseOrders() {
         </div>
       )}
 
-      {/* Detail modal */}
       {detailOrder && (
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setDetailOrder(null)}>
           <div className="bg-white rounded-2xl shadow-2xl p-6 w-[500px] max-w-full max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h2 className="text-base font-bold text-slate-800">{detailOrder.id}</h2>
-                <p className="text-xs text-slate-400">Tạo ngày {detailOrder.date} bởi {detailOrder.createdBy}</p>
+                <p className="text-xs text-slate-400">Tạo ngày {formatDate(detailOrder.date)} bởi {detailOrder.createdBy}</p>
               </div>
               <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${STATUS_META[detailOrder.status].bg} ${STATUS_META[detailOrder.status].color}`}>
                 {STATUS_META[detailOrder.status].label}
@@ -345,7 +344,7 @@ export default function PurchaseOrders() {
             </div>
             <div className="bg-slate-50 rounded-xl p-3 mb-4 space-y-1.5 text-sm">
               <div className="flex justify-between"><span className="text-slate-500">Nhà cung cấp</span><span className="font-medium">{detailOrder.supplier}</span></div>
-              {detailOrder.expectedDate && <div className="flex justify-between"><span className="text-slate-500">Ngày nhận dự kiến</span><span className="font-medium">{detailOrder.expectedDate}</span></div>}
+              {detailOrder.expectedDate && <div className="flex justify-between"><span className="text-slate-500">Ngày nhận dự kiến</span><span className="font-medium">{formatDate(detailOrder.expectedDate)}</span></div>}
               {detailOrder.note && <div className="flex justify-between"><span className="text-slate-500">Ghi chú</span><span className="text-slate-600 text-right max-w-[60%]">{detailOrder.note}</span></div>}
             </div>
             <table className="w-full text-sm mb-4">
@@ -367,6 +366,25 @@ export default function PurchaseOrders() {
             </table>
             <button onClick={() => setDetailOrder(null)} className="w-full py-2.5 border border-slate-200 rounded-xl text-sm text-slate-600 hover:bg-slate-50 transition-colors">Đóng</button>
           </div>
+        </div>
+      )}
+
+      {receivingOrder && (
+        <ReceiveOrderModal
+          order={receivingOrder}
+          products={products}
+          onClose={() => setReceivingOrder(null)}
+          onSuccess={(receipt) => {
+            setReceivingOrder(null);
+            notify(`Nhập hàng thành công · ${receipt.id}`);
+            void loadData();
+          }}
+        />
+      )}
+
+      {message && (
+        <div className={`fixed right-6 top-20 z-[60] rounded-xl border bg-white px-4 py-3 text-sm font-medium shadow-xl ${message.startsWith("Không") ? "border-red-200 text-red-600" : "border-emerald-200 text-slate-700"}`}>
+          {message}
         </div>
       )}
     </div>

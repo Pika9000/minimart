@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "../api/client";
 import { AuthUser, DiscrepancyReport, Product } from "../types";
+import { formatDate } from "../utils/format";
 
-type ReportStatus = "pending" | "reviewed" | "resolved";
+type ReportStatus = "pending" | "reviewed" | "resolved" | "rejected";
 const STATUS_META: Record<ReportStatus, { label: string; color: string; bg: string }> = {
   pending: { label: "Chờ xử lý", color: "text-amber-600", bg: "bg-amber-50" },
   reviewed: { label: "Đã xem xét", color: "text-blue-600", bg: "bg-blue-50" },
   resolved: { label: "Đã giải quyết", color: "text-emerald-600", bg: "bg-emerald-50" },
+  rejected: { label: "Từ chối", color: "text-red-600", bg: "bg-red-50" },
 };
 
 const REASONS = [
@@ -19,13 +21,13 @@ const REASONS = [
 ];
 
 export default function DiscrepancyReports({ user }: { user: AuthUser }) {
-  const [reports, setReports] = useState<DiscrepancyReport[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [reports, setReports] = useState<DiscrepancyReport[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [statusFilter, setStatusFilter] = useState<"all" | ReportStatus>("all");
   const [detail, setDetail] = useState<DiscrepancyReport | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  // Form state
   const [form, setForm] = useState({
     productId: "",
     location: "",
@@ -34,36 +36,44 @@ export default function DiscrepancyReports({ user }: { user: AuthUser }) {
     note: "",
   });
 
-  useEffect(() => {
-    void Promise.all([
+  const isManager = user.role === "manager";
+
+  const loadData = async () => {
+    const [repList, prodList] = await Promise.all([
       apiRequest<DiscrepancyReport[]>("/api/discrepancies"),
       apiRequest<Product[]>("/api/products"),
-    ]).then(([reps, prods]) => {
-      setReports(reps);
-      setProducts(prods);
-    });
-  }, []);
+    ]);
+    setReports(repList);
+    setProducts(prodList);
+  };
 
-  const isManager = user.role === "manager";
+  useEffect(() => {
+    void loadData();
+  }, []);
 
   const filtered = reports.filter((r) => statusFilter === "all" || r.status === statusFilter);
   const pending = reports.filter((r) => r.status === "pending").length;
 
   const submitReport = async () => {
     if (!form.productId || form.actualQty === "") return;
-    const newReport = await apiRequest<DiscrepancyReport>("/api/discrepancies", {
-      method: "POST",
-      body: JSON.stringify({
-        productId: form.productId,
-        actualQty: Number(form.actualQty),
-        location: form.location,
-        reason: form.reason,
-        note: form.note,
-      }),
-    });
-    setReports((prev) => [newReport, ...prev]);
-    setForm({ productId: "", location: "", actualQty: "", reason: REASONS[0], note: "" });
-    setShowCreate(false);
+    setSubmitting(true);
+    try {
+      await apiRequest<DiscrepancyReport>("/api/discrepancies", {
+        method: "POST",
+        body: JSON.stringify({
+          productId: form.productId,
+          location: form.location,
+          actualQty: parseInt(form.actualQty, 10),
+          reason: form.reason,
+          note: form.note,
+        }),
+      });
+      setForm({ productId: "", location: "", actualQty: "", reason: REASONS[0], note: "" });
+      setShowCreate(false);
+      await loadData();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const updateStatus = async (id: string, status: ReportStatus) => {
@@ -71,16 +81,15 @@ export default function DiscrepancyReports({ user }: { user: AuthUser }) {
       method: "PATCH",
       body: JSON.stringify({ status }),
     });
-    setReports((prev) => prev.map((r) => (r.id === id ? updated : r)));
+    setReports((prev) => prev.map((r) => r.id === id ? updated : r));
     if (detail?.id === id) setDetail(updated);
     if (status === "resolved") {
-      const refreshedProducts = await apiRequest<Product[]>("/api/products");
-      setProducts(refreshedProducts);
+      await loadData();
     }
   };
 
   return (
-    <div className="p-6 space-y-5 max-w-[1100px]">
+    <div className="p-6 space-y-5 max-w-[1160px]">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-slate-800">Báo cáo lệch kho</h1>
@@ -92,11 +101,12 @@ export default function DiscrepancyReports({ user }: { user: AuthUser }) {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {([
           ["Chờ xử lý", pending, "text-amber-600", "border-amber-100"],
           ["Đã xem xét", reports.filter((r) => r.status === "reviewed").length, "text-blue-600", "border-blue-100"],
           ["Đã giải quyết", reports.filter((r) => r.status === "resolved").length, "text-emerald-600", "border-emerald-100"],
+          ["Từ chối", reports.filter((r) => r.status === "rejected").length, "text-red-600", "border-red-100"],
         ] as [string, number, string, string][]).map(([label, value, color, border]) => (
           <div key={label} className={`bg-white rounded-xl p-4 border ${border} shadow-sm`}>
             <p className="text-slate-500 text-xs mb-1">{label}</p>
@@ -106,8 +116,8 @@ export default function DiscrepancyReports({ user }: { user: AuthUser }) {
       </div>
 
       {/* Filters */}
-      <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-4 flex gap-2">
-        {(["all", "pending", "reviewed", "resolved"] as const).map((s) => (
+      <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-4 flex gap-2 flex-wrap">
+        {(["all", "pending", "reviewed", "resolved", "rejected"] as const).map((s) => (
           <button key={s} onClick={() => setStatusFilter(s)}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${statusFilter === s ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>
             {s === "all" ? "Tất cả" : STATUS_META[s].label}
@@ -128,11 +138,11 @@ export default function DiscrepancyReports({ user }: { user: AuthUser }) {
           <tbody className="divide-y divide-slate-50">
             {filtered.map((r) => {
               const p = products.find((x) => x.id === r.productId);
-              const meta = STATUS_META[r.status];
+              const meta = STATUS_META[r.status] ?? STATUS_META.pending;
               return (
                 <tr key={r.id} className="hover:bg-slate-50/50 transition-colors">
                   <td className="px-3 py-3 font-mono text-xs font-bold text-blue-600">{r.id}</td>
-                  <td className="px-3 py-3 text-slate-500 text-xs">{r.date}</td>
+                  <td className="px-3 py-3 text-slate-500 text-xs">{formatDate(r.date)}</td>
                   <td className="px-3 py-3 text-slate-600 text-xs">{r.reportedBy}</td>
                   <td className="px-3 py-3">
                     <p className="font-medium text-slate-700 text-xs leading-tight">{p?.name ?? r.productId}</p>
@@ -157,10 +167,14 @@ export default function DiscrepancyReports({ user }: { user: AuthUser }) {
                         <>
                           <button onClick={() => void updateStatus(r.id, "reviewed")} className="text-xs text-blue-600 hover:bg-blue-50 px-2 py-1 rounded-lg transition-colors font-medium">Xem xét</button>
                           <button onClick={() => void updateStatus(r.id, "resolved")} className="text-xs text-emerald-600 hover:bg-emerald-50 px-2 py-1 rounded-lg transition-colors font-medium">Giải quyết</button>
+                          <button onClick={() => void updateStatus(r.id, "rejected")} className="text-xs text-red-500 hover:bg-red-50 px-2 py-1 rounded-lg transition-colors font-medium">Từ chối</button>
                         </>
                       )}
                       {isManager && r.status === "reviewed" && (
-                        <button onClick={() => void updateStatus(r.id, "resolved")} className="text-xs text-emerald-600 hover:bg-emerald-50 px-2 py-1 rounded-lg transition-colors font-medium">Giải quyết</button>
+                        <>
+                          <button onClick={() => void updateStatus(r.id, "resolved")} className="text-xs text-emerald-600 hover:bg-emerald-50 px-2 py-1 rounded-lg transition-colors font-medium">Giải quyết</button>
+                          <button onClick={() => void updateStatus(r.id, "rejected")} className="text-xs text-red-500 hover:bg-red-50 px-2 py-1 rounded-lg transition-colors font-medium">Từ chối</button>
+                        </>
                       )}
                     </div>
                   </td>
@@ -236,7 +250,7 @@ export default function DiscrepancyReports({ user }: { user: AuthUser }) {
             </div>
             <div className="flex gap-3 mt-5">
               <button onClick={() => setShowCreate(false)} className="flex-1 py-2.5 border border-slate-200 rounded-lg text-sm text-slate-600 hover:bg-slate-50 transition-colors">Hủy</button>
-              <button onClick={() => void submitReport()} disabled={!form.productId || form.actualQty === ""}
+              <button onClick={() => void submitReport()} disabled={submitting || !form.productId || form.actualQty === ""}
                 className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-lg text-sm font-semibold transition-colors">
                 Gửi báo cáo
               </button>
@@ -255,7 +269,7 @@ export default function DiscrepancyReports({ user }: { user: AuthUser }) {
             </div>
             <div className="space-y-2 text-sm bg-slate-50 rounded-xl p-4 mb-4">
               {[
-                ["Ngày báo cáo", detail.date],
+                ["Ngày báo cáo", formatDate(detail.date)],
                 ["Nhân viên báo cáo", detail.reportedBy],
                 ["Sản phẩm", products.find((p) => p.id === detail.productId)?.name ?? detail.productId],
                 ["Vị trí", detail.location || "—"],
@@ -280,9 +294,10 @@ export default function DiscrepancyReports({ user }: { user: AuthUser }) {
             {isManager && (detail.status === "pending" || detail.status === "reviewed") && (
               <div className="flex gap-2 mb-3">
                 {detail.status === "pending" && (
-                  <button onClick={() => void updateStatus(detail.id, "reviewed")} className="flex-1 py-2 bg-blue-50 text-blue-600 border border-blue-200 rounded-lg text-sm font-medium hover:bg-blue-100 transition-colors">Xem xét</button>
+                  <button onClick={() => void updateStatus(detail.id, "reviewed")} className="flex-1 py-2 bg-blue-50 text-blue-600 border border-blue-200 rounded-lg text-xs font-medium hover:bg-blue-100 transition-colors">Xem xét</button>
                 )}
-                <button onClick={() => void updateStatus(detail.id, "resolved")} className="flex-1 py-2 bg-emerald-50 text-emerald-600 border border-emerald-200 rounded-lg text-sm font-medium hover:bg-emerald-100 transition-colors">Giải quyết</button>
+                <button onClick={() => void updateStatus(detail.id, "resolved")} className="flex-1 py-2 bg-emerald-50 text-emerald-600 border border-emerald-200 rounded-lg text-xs font-medium hover:bg-emerald-100 transition-colors">Giải quyết</button>
+                <button onClick={() => void updateStatus(detail.id, "rejected")} className="flex-1 py-2 bg-red-50 text-red-600 border border-red-200 rounded-lg text-xs font-medium hover:bg-red-100 transition-colors">Từ chối</button>
               </div>
             )}
             <button onClick={() => setDetail(null)} className="w-full py-2.5 border border-slate-200 rounded-xl text-sm text-slate-600 hover:bg-slate-50 transition-colors">Đóng</button>

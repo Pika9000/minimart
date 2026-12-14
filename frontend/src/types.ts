@@ -35,15 +35,26 @@ export interface Employee {
   email: string;
 }
 
+export interface Supplier {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  address: string;
+  note?: string;
+  status: "active" | "inactive";
+}
+
 export interface StockReceipt {
   id: string;
   date: string;
   supplier: string;
-  items: { productId: string; qty: number; price: number }[];
+  items: { productId: string; qty: number; price: number; orderedQty?: number }[];
   total: number;
   status: "completed" | "pending";
   createdBy: string;
   note?: string;
+  purchaseOrderId?: string;
 }
 
 export interface StockOutReceipt {
@@ -66,6 +77,8 @@ export interface SaleOrder {
   total: number;
   cashier: string;
   paymentMethod: "cash" | "transfer";
+  customerName?: string;
+  customerPhone?: string;
 }
 
 export interface PurchaseOrder {
@@ -85,9 +98,14 @@ export interface StocktakingSession {
   date: string;
   title: string;
   createdBy: string;
-  status: "pending" | "in_progress" | "completed";
+  status: "pending" | "in_progress" | "pending_approval" | "completed";
   items: { productId: string; systemQty: number; actualQty: number | null; note?: string }[];
   scheduledDate?: string;
+  submittedBy?: string;
+  submittedAt?: string;
+  confirmedBy?: string;
+  confirmedAt?: string;
+  reviewNote?: string;
 }
 
 export interface DiscrepancyReport {
@@ -100,7 +118,7 @@ export interface DiscrepancyReport {
   actualQty: number;
   diff: number;
   reason: string;
-  status: "pending" | "reviewed" | "resolved";
+  status: "pending" | "reviewed" | "resolved" | "rejected";
   note?: string;
   reviewedBy?: string;
 }
@@ -123,6 +141,12 @@ export interface DashboardData {
     todayProfit: number;
     inventoryValue: number;
   };
+  staffMetrics?: {
+    myTodayOrders: number;
+    myTotalOrders: number;
+    lowStockCount: number;
+    openStocktakingCount: number;
+  };
   products: Product[];
   recentSales: SaleOrder[];
   recentReceipts: StockReceipt[];
@@ -138,6 +162,7 @@ export interface ReportsData {
   categoryBreakdown: { name: string; value: number }[];
   topProducts: TopProduct[];
   products: Product[];
+  saleOrders: SaleOrder[];
   stockInReceipts: StockReceipt[];
   stockOutReceipts: StockOutReceipt[];
 }

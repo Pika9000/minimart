@@ -12,6 +12,7 @@ export default function Sales({ user }: { user: AuthUser }) {
   const [orders, setOrders] = useState<SaleOrder[]>([]);
   const [tab, setTab] = useState<SalesTab>("pos");
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
   const [catFilter, setCatFilter] = useState("Tất cả");
   const [payMethod, setPayMethod] = useState<PayMethod>("cash");
@@ -74,6 +75,12 @@ export default function Sales({ user }: { user: AuthUser }) {
       }
       return [...prev, { productId: pid, qty: 1, price: p.sellPrice }];
     });
+    setQtyDrafts((prev) => {
+      if (!(pid in prev)) return prev;
+      const next = { ...prev };
+      delete next[pid];
+      return next;
+    });
     return true;
   };
 
@@ -101,9 +108,22 @@ export default function Sales({ user }: { user: AuthUser }) {
     }
   };
 
-  const removeFromCart = (pid: string) => setCart((prev) => prev.filter((c) => c.productId !== pid));
+  const clearQtyDraft = (pid: string) => {
+    setQtyDrafts((prev) => {
+      if (!(pid in prev)) return prev;
+      const next = { ...prev };
+      delete next[pid];
+      return next;
+    });
+  };
+
+  const removeFromCart = (pid: string) => {
+    setCart((prev) => prev.filter((c) => c.productId !== pid));
+    clearQtyDraft(pid);
+  };
 
   const updateQty = (pid: string, qty: number) => {
+    clearQtyDraft(pid);
     if (Number.isNaN(qty) || qty <= 0) { removeFromCart(pid); return; }
     const p = products.find((x) => x.id === pid);
     if (!p) return;
@@ -113,6 +133,30 @@ export default function Sales({ user }: { user: AuthUser }) {
     }
     setError("");
     setCart((prev) => prev.map((c) => c.productId === pid ? { ...c, qty } : c));
+  };
+
+  const handleQtyInputChange = (pid: string, raw: string) => {
+    const digits = raw.replace(/\D/g, "");
+    if (digits === "") {
+      setQtyDrafts((prev) => ({ ...prev, [pid]: "" }));
+      return;
+    }
+    const parsed = parseInt(digits, 10);
+    if (parsed === 0) {
+      setQtyDrafts((prev) => ({ ...prev, [pid]: "0" }));
+      return;
+    }
+    const p = products.find((x) => x.id === pid);
+    if (!p) return;
+    if (parsed > p.stock) {
+      setError(`${p.name} chỉ còn ${p.stock} ${p.unit} trong kho.`);
+      setCart((prev) => prev.map((c) => c.productId === pid ? { ...c, qty: p.stock } : c));
+      setQtyDrafts((prev) => ({ ...prev, [pid]: String(p.stock) }));
+      return;
+    }
+    setError("");
+    setCart((prev) => prev.map((c) => c.productId === pid ? { ...c, qty: parsed } : c));
+    setQtyDrafts((prev) => ({ ...prev, [pid]: String(parsed) }));
   };
 
   const subtotal = cart.reduce((a, c) => a + c.qty * c.price, 0);
@@ -150,6 +194,7 @@ export default function Sales({ user }: { user: AuthUser }) {
       });
       setReceipt(created);
       setCart([]);
+      setQtyDrafts({});
       setSearch("");
       setCashInput("");
       setDiscountInput("");
@@ -311,7 +356,7 @@ export default function Sales({ user }: { user: AuthUser }) {
                 <p className="text-xs text-slate-400">{formatDate(getTodayIso())} · {cart.length} sản phẩm</p>
               </div>
               {cart.length > 0 && (
-                <button onClick={() => setCart([])} className="text-xs text-red-400 hover:text-red-500 transition-colors font-medium px-2 py-1 rounded hover:bg-red-50">
+                <button onClick={() => { setCart([]); setQtyDrafts({}); }} className="text-xs text-red-400 hover:text-red-500 transition-colors font-medium px-2 py-1 rounded hover:bg-red-50">
                   Xóa tất cả
                 </button>
               )}
@@ -338,8 +383,23 @@ export default function Sales({ user }: { user: AuthUser }) {
                       <div className="flex justify-between items-center">
                         <div className="flex items-center gap-1">
                           <button onClick={() => updateQty(item.productId, item.qty - 1)} className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 text-sm font-semibold flex items-center justify-center">−</button>
-                          <input type="number" min="1" max={p.stock} value={item.qty} onChange={(event) => updateQty(item.productId, Number(event.target.value))}
-                            className="w-12 rounded-lg border border-slate-200 bg-white px-1 py-1 text-center font-mono text-sm font-bold outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20" />
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            aria-label={`Số lượng ${p.name}`}
+                            value={qtyDrafts[item.productId] ?? String(item.qty)}
+                            onFocus={(e) => e.currentTarget.select()}
+                            onChange={(e) => handleQtyInputChange(item.productId, e.target.value)}
+                            onBlur={() => clearQtyDraft(item.productId)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                clearQtyDraft(item.productId);
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            className="w-14 rounded-lg border border-slate-200 bg-white px-1.5 py-1 text-center font-mono text-sm font-bold outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20"
+                          />
                           <button onClick={() => updateQty(item.productId, item.qty + 1)} className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 text-sm font-semibold flex items-center justify-center">+</button>
                         </div>
                         <span className="font-mono text-sm font-bold text-slate-800">{fmt(item.qty * item.price)}</span>

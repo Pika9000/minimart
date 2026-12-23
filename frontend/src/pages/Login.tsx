@@ -137,13 +137,13 @@ export default function Login() {
             </button>
 
             {/* Demo hint */}
-            <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+            {/* <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
               <p className="text-xs text-slate-500 font-semibold mb-1.5">Tài khoản demo:</p>
               <div className="space-y-1">
                 <p className="text-xs text-slate-400 font-mono">Quản lý: <span className="text-slate-600">admin</span> / <span className="text-slate-600">admin123</span></p>
                 <p className="text-xs text-slate-400 font-mono">Nhân viên: <span className="text-slate-600">nhanvien</span> / <span className="text-slate-600">123456</span></p>
               </div>
-            </div>
+            </div> */}
           </form>
         </div>
 

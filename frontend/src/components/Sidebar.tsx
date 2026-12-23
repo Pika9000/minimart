@@ -127,9 +127,6 @@ export default function Sidebar({ current, onChange, user, lowStockCount }: Side
                     {item.badge && (
                       <span className="bg-red-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0">{item.badge}</span>
                     )}
-                    {item.managerOnly && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400/70 shrink-0" />
-                    )}
                   </button>
                 );
               })}
